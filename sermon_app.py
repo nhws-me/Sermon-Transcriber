@@ -494,7 +494,7 @@ class AudioExportThread(QThread):
     error = pyqtSignal(str)
 
     def __init__(self, ffmpeg_exe, input_audio, segments_to_cut, output_dir, base_name, fmt, mode,
-                 pad_start=0.0, pad_end=0.0, max_duration=None):
+                 pad_start=0.0, pad_end=0.0, max_duration=None, merged_file_path=None):
         super().__init__()
         self.ffmpeg_exe = ffmpeg_exe
         self.input_audio = input_audio
@@ -506,6 +506,7 @@ class AudioExportThread(QThread):
         self.pad_start = float(pad_start)
         self.pad_end = float(pad_end)
         self.max_duration = max_duration
+        self.merged_file_path = merged_file_path
         self._stop_flag = False
         self._current_proc = None
 
@@ -560,7 +561,7 @@ class AudioExportThread(QThread):
 
                 n = len(self.segments_to_cut)
                 filter_complex = ";".join(filter_parts) + f";{''.join(concat_inputs)}concat=n={n}:v=0:a=1[outa]"
-                out_file = os.path.join(self.output_dir, f"{self.base_name}_merged.{self.fmt}")
+                out_file = self.merged_file_path or os.path.join(self.output_dir, f"{self.base_name}_merged.{self.fmt}")
                 cmd = [
                     self.ffmpeg_exe, "-y",
                     "-i", self.input_audio,
@@ -603,7 +604,7 @@ class AudioExportThread(QThread):
             self.error.emit(str(e))
 
 
-# 4. หน้าต่างหลักของโปรแกรม (GPU Edition v13)
+# 4. หน้าต่างหลักของโปรแกรม
 class SermonTranscriberApp(QMainWindow):
     COL_CHECK = 0
     COL_NO = 1
@@ -615,7 +616,7 @@ class SermonTranscriberApp(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Sermon Timestamp Transcriber & Cutter (GPU Edition v13)")
+        self.setWindowTitle("โปรแกรมตัดต่อโอวาทแบบเลือกประโยค (GPU Edition v13)")
         self.resize(1400, 830)
 
         self.audio_path = None
@@ -860,7 +861,7 @@ class SermonTranscriberApp(QMainWindow):
         main_vbox.setSpacing(6)
 
         header_bar = QHBoxLayout()
-        title_lbl = QLabel("Sermon Timestamp Transcriber & Cutter")
+        title_lbl = QLabel("โปรแกรมตัดต่อโอวาทแบบเลือกประโยค")
         title_lbl.setStyleSheet("font-size: 17px; font-weight: bold; color: #0F172A;")
         header_bar.addWidget(title_lbl)
 
@@ -2091,7 +2092,37 @@ class SermonTranscriberApp(QMainWindow):
         fmt = "mp3" if self.rb_mp3.isChecked() else ("m4a" if self.rb_m4a.isChecked() else "wav")
         mode = "merge" if self.rb_merge.isChecked() else ("split" if self.rb_split.isChecked() else "both")
         out_dir = self.txt_output_folder.text().strip() or self.output_folder
-        base_name = os.path.splitext(os.path.basename(self.audio_path))[0]
+        os.makedirs(out_dir, exist_ok=True)
+        src_base = os.path.splitext(os.path.basename(self.audio_path))[0]
+
+        merged_file_path = None
+        if mode == "merge":
+            default_save = os.path.join(out_dir, f"{src_base}_ตัดต่อ.{fmt}")
+            filter_label = f"Audio File (*.{fmt})"
+            chosen_path, _ = QFileDialog.getSaveFileName(
+                self, "ตั้งชื่อไฟล์ก่อนบันทึก (รวม 1 ไฟล์)", default_save, filter_label
+            )
+            if not chosen_path:
+                return
+            if not chosen_path.lower().endswith(f".{fmt}"):
+                chosen_path += f".{fmt}"
+            merged_file_path = chosen_path
+            out_dir = os.path.dirname(chosen_path)
+            base_name = os.path.splitext(os.path.basename(chosen_path))[0]
+        else:
+            default_prefix = os.path.join(out_dir, f"{src_base}_แยกท่อน.{fmt}")
+            chosen_path, _ = QFileDialog.getSaveFileName(
+                self, "ตั้งชื่อฐานไฟล์ก่อนบันทึก", default_prefix, f"Audio File (*.{fmt})"
+            )
+            if not chosen_path:
+                return
+            out_dir = os.path.dirname(chosen_path)
+            base_name = os.path.splitext(os.path.basename(chosen_path))[0]
+            if mode == "both":
+                merged_file_path = os.path.join(out_dir, f"{base_name}_merged.{fmt}")
+
+        self.output_folder = out_dir
+        self.txt_output_folder.setText(out_dir)
 
         self.btn_export_audio.setEnabled(False)
         self.btn_stop_export.setEnabled(True)
@@ -2108,6 +2139,7 @@ class SermonTranscriberApp(QMainWindow):
             pad_start=0.0,
             pad_end=0.0,
             max_duration=self.audio_duration if self.audio_duration > 0 else None,
+            merged_file_path=merged_file_path,
         )
         self.audio_export_thread.progress.connect(lambda msg: self.lbl_progress_status.setText(msg))
         self.audio_export_thread.finished.connect(self.on_audio_export_done)
