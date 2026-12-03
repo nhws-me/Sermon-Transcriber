@@ -27,10 +27,10 @@ from PyQt6.QtWidgets import (
     QLabel, QHeaderView, QMessageBox, QProgressBar, QComboBox,
     QDialog, QListWidget, QListWidgetItem, QLineEdit, QColorDialog,
     QSplitter, QGroupBox, QRadioButton, QButtonGroup, QScrollArea,
-    QFrame, QAbstractItemView, QSlider
+    QFrame, QAbstractItemView, QSlider, QSizePolicy
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QUrl, QEvent
-from PyQt6.QtGui import QColor, QBrush, QFont
+from PyQt6.QtGui import QColor, QBrush, QFont, QFontDatabase
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 try:
@@ -40,13 +40,14 @@ except ImportError:
     BatchedInferencePipeline = None
 
 
-# โฟลเดอร์ถาวรสำหรับเก็บตั้งค่าสีและคลังคำศัพท์ (อัปเดตเวอร์ชันใหม่แล้วค่าไม่หาย)
+# โฟลเดอร์ถาวรสำหรับเก็บตั้งค่าสี คลังคำศัพท์ ธีม และฟอนต์ (อัปเดตเวอร์ชันใหม่แล้วค่าไม่หาย)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), "Documents", "SermonTranscriberConfig")
 os.makedirs(CONFIG_DIR, exist_ok=True)
 
 CONFIG_FILE = os.path.join(CONFIG_DIR, "sermon_categories.json")
 GLOSSARY_FILE = os.path.join(CONFIG_DIR, "sermon_glossary.json")
+SETTINGS_FILE = os.path.join(CONFIG_DIR, "sermon_settings.json")
 
 # ย้ายไฟล์ตั้งค่าเดิมจากโฟลเดอร์โปรแกรม (ถ้ามี) มาไว้ในโฟลเดอร์ถาวรอัตโนมัติ
 for fname, target in [
@@ -104,6 +105,361 @@ GPU_PROFILES = [
     },
 ]
 
+# ชุดฟอนต์ของโปรแกรม (รองรับชื่อฟอนต์สำรองที่มักติดตั้งใน Windows)
+FONT_PRESETS = {
+    "tahoma": {
+        "name": "Tahoma (เดิม)",
+        "body": ["Tahoma"],
+        "heading": ["Tahoma"],
+    },
+    "ibm_plex": {
+        "name": "IBM Plex Sans Thai",
+        "body": ["IBM Plex Sans Thai", "IBM Plex Sans Thai Looped"],
+        "heading": ["IBM Plex Sans Thai", "IBM Plex Sans Thai Looped"],
+    },
+    "noto_sans": {
+        "name": "Noto Sans Thai",
+        "body": ["Noto Sans Thai", "Noto Sans Thai Looped"],
+        "heading": ["Noto Sans Thai", "Noto Sans Thai Looped"],
+    },
+    "serif_sarabun": {
+        "name": "Noto Serif + Sarabun",
+        "body": ["Sarabun", "TH Sarabun New", "TH SarabunPSK"],
+        "heading": ["Noto Serif Thai", "Sarabun", "TH Sarabun New"],
+    },
+}
+
+# ชุดธีมสี (สามารถเพิ่มธีมใหม่ต่อท้ายได้ทันที)
+THEMES = {
+    "dhamma": {
+        "name": "Dhamma (น้ำตาลทอง)",
+        "is_dark": False,
+        "title_color": "#5C2C16",
+        "accent_text": "#6E351A",
+        "muted_text": "#8A6D5B",
+        "unit_text": "#4A2C1D",
+        "qss": """
+            QMainWindow, QWidget { background-color: #FBF8F1; color: #3E271A; font-family: "__BODY_FONT__", "Tahoma"; }
+            QMainWindow > QWidget { background-color: #FBF8F1; }
+            QGroupBox { background: #FFFFFF; border: 1px solid #E8DEC8; border-radius: 10px; margin-top: 14px; padding: 12px 10px 10px; font-weight: bold; color: #6E351A; font-family: "__HEADING_FONT__", "Tahoma"; }
+            QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
+            QFrame#ToolGroupFrame { background: #F5EFE2; border: 1px solid #E6D9BE; border-radius: 8px; }
+            QPushButton { background: #FFFFFF; border: 1px solid #DFD2B8; border-radius: 7px; padding: 6px 8px; color: #4A2C1D; }
+            QPushButton:hover { background: #F6EFE0; border-color: #C8A165; }
+            QPushButton:pressed { background: #EDE1CA; }
+            QPushButton:disabled { background: #F3EFE6; color: #B5A693; border-color: #E6DEC8; }
+            QPushButton#PrimaryBtn { background: #5C2C16; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PrimaryBtn:hover { background: #4A2210; }
+            QPushButton#TealBtn { background: #6E351A; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#TealBtn:hover { background: #572812; }
+            QPushButton#PurpleBtn { background: #B8732A; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PurpleBtn:hover { background: #9E6020; }
+            QPushButton#ExportBtn { background: #B8732A; color: #FFFFFF; border: none; font-weight: bold; padding: 8px 10px; }
+            QPushButton#ExportBtn:hover { background: #9E6020; }
+            QPushButton#StopBtn { background: #EFE6D5; color: #5C2C16; border: 1px solid #D9C7A9; font-weight: bold; padding: 8px 10px; }
+            QRadioButton { background: #FCF9F2; color: #5C3A28; border: 1px solid #E3D6BC; border-radius: 7px; padding: 4px 8px; spacing: 5px; font-weight: normal; }
+            QRadioButton:hover { background: #F5ECDA; border-color: #C8A165; }
+            QRadioButton:checked { background: #5C2C16; color: #FFFFFF; border: 1px solid #5C2C16; font-weight: bold; }
+            QRadioButton::indicator { width: 14px; height: 14px; border-radius: 8px; border: 2px solid #A88E73; background: #FFFFFF; }
+            QRadioButton::indicator:checked { border: 4px solid #C88A3B; background: #FFFFFF; }
+            QTableWidget::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #B0987C; background: #FFFFFF; }
+            QTableWidget::indicator:checked { background: #5C2C16; border: 1px solid #5C2C16; }
+            QTableWidget { background: #FFFFFF; alternate-background-color: #FCF9F2; border: 1px solid #E6D9BE; border-radius: 9px; gridline-color: #F2E9D8; selection-background-color: #F5E6C8; selection-color: #3E271A; }
+            QHeaderView::section { background: #5C2C16; border: none; border-bottom: 1px solid #4A2210; padding: 8px 6px; font-weight: bold; color: #FBF8F1; }
+            QLineEdit, QComboBox { background: #FFFFFF; border: 1px solid #DFD2B8; border-radius: 7px; padding: 5px 7px; selection-background-color: #E8D2A6; }
+            QLineEdit:focus, QComboBox:focus { border: 1px solid #B8732A; }
+            QLineEdit#StepInput { background: #FFFFFF; color: #3E271A; border: 1px solid #D6C3A1; border-radius: 6px; padding: 2px 4px; font-size: 14px; font-weight: bold; min-height: 24px; }
+            QPushButton#StepMiniBtn { background: #F5EFE2; color: #5C2C16; border: 1px solid #DFD2B8; border-radius: 4px; padding: 0; font-size: 12px; font-weight: bold; }
+            QPushButton#StepMiniBtn:hover { background: #EAE0CA; border-color: #B8732A; }
+            QProgressBar { border: 1px solid #E3D6BC; border-radius: 6px; background: #F4EDE0; text-align: center; height: 18px; color: #5C2C16; }
+            QProgressBar::chunk { background: #C88A3B; border-radius: 5px; }
+            QSlider::groove:horizontal { height: 6px; background: #E8DEC8; border-radius: 3px; }
+            QSlider::sub-page:horizontal { background: #B8732A; border-radius: 3px; }
+            QSlider::handle:horizontal { background: #5C2C16; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }
+            QFrame#BottomBar { background: #F5EFE2; border-top: 1px solid #E6D9BE; }
+            QScrollArea { background: transparent; }
+        """,
+    },
+    "indigo": {
+        "name": "Indigo (ขาวม่วง)",
+        "is_dark": False,
+        "title_color": "#23254C",
+        "accent_text": "#5B4FE9",
+        "muted_text": "#6B7280",
+        "unit_text": "#1F2937",
+        "qss": """
+            QMainWindow, QWidget { background-color: #F5F7FB; color: #1F2937; font-family: "__BODY_FONT__", "Tahoma"; }
+            QMainWindow > QWidget { background-color: #F5F7FB; }
+            QGroupBox { background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 12px; margin-top: 14px; padding: 12px 10px 10px; font-weight: bold; color: #23254C; font-family: "__HEADING_FONT__", "Tahoma"; }
+            QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
+            QFrame#ToolGroupFrame { background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 10px; }
+            QPushButton { background: #FFFFFF; border: 1px solid #E2E5F1; border-radius: 8px; padding: 6px 8px; color: #374151; }
+            QPushButton:hover { background: #EEF0FF; border-color: #A5B4FC; color: #4338CA; }
+            QPushButton:pressed { background: #E0E7FF; }
+            QPushButton:disabled { background: #F3F4F6; color: #9CA3AF; border-color: #E5E7EB; }
+            QPushButton#PrimaryBtn { background: #EEF0FF; color: #4F46E5; border: 1px solid #C7D2FE; font-weight: bold; }
+            QPushButton#PrimaryBtn:hover { background: #E0E7FF; }
+            QPushButton#TealBtn { background: #5B4FE9; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#TealBtn:hover { background: #4F46E5; }
+            QPushButton#PurpleBtn { background: #5B4FE9; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PurpleBtn:hover { background: #4F46E5; }
+            QPushButton#ExportBtn { background: #5B4FE9; color: #FFFFFF; border: none; font-weight: bold; padding: 8px 10px; }
+            QPushButton#ExportBtn:hover { background: #4F46E5; }
+            QPushButton#StopBtn { background: #FFFFFF; color: #EF4444; border: 1px solid #FECACA; font-weight: bold; padding: 8px 10px; }
+            QPushButton#StopBtn:hover { background: #FEF2F2; }
+            QRadioButton { background: #F9FAFB; color: #4B5563; border: 1px solid #E5E7EB; border-radius: 8px; padding: 4px 8px; spacing: 5px; font-weight: normal; }
+            QRadioButton:hover { background: #EEF0FF; border-color: #A5B4FC; }
+            QRadioButton:checked { background: #5B4FE9; color: #FFFFFF; border: 1px solid #5B4FE9; font-weight: bold; }
+            QRadioButton::indicator { width: 14px; height: 14px; border-radius: 8px; border: 2px solid #9CA3AF; background: #FFFFFF; }
+            QRadioButton::indicator:checked { border: 4px solid #C7D2FE; background: #FFFFFF; }
+            QTableWidget::indicator { width: 16px; height: 16px; border-radius: 8px; border: 1px solid #9CA3AF; background: #FFFFFF; }
+            QTableWidget::indicator:checked { background: #5B4FE9; border: 1px solid #5B4FE9; }
+            QTableWidget { background: #FFFFFF; alternate-background-color: #F9FAFE; border: 1px solid #E5E7EB; border-radius: 10px; gridline-color: #F1F5F9; selection-background-color: #EEF0FF; selection-color: #23254C; }
+            QHeaderView::section { background: #F8FAFC; border: none; border-bottom: 1px solid #E5E7EB; padding: 8px 6px; font-weight: bold; color: #64748B; }
+            QLineEdit, QComboBox { background: #FFFFFF; border: 1px solid #E2E5F1; border-radius: 8px; padding: 5px 7px; selection-background-color: #C7D2FE; }
+            QLineEdit:focus, QComboBox:focus { border: 1px solid #5B4FE9; }
+            QLineEdit#StepInput { background: #FFFFFF; color: #23254C; border: 1px solid #D1D5DB; border-radius: 6px; padding: 2px 4px; font-size: 14px; font-weight: bold; min-height: 24px; }
+            QPushButton#StepMiniBtn { background: #F3F4F6; color: #374151; border: 1px solid #D1D5DB; border-radius: 4px; padding: 0; font-size: 12px; font-weight: bold; }
+            QPushButton#StepMiniBtn:hover { background: #EEF0FF; border-color: #5B4FE9; }
+            QProgressBar { border: 1px solid #E5E7EB; border-radius: 6px; background: #EEF0FF; text-align: center; height: 18px; color: #4338CA; }
+            QProgressBar::chunk { background: #5B4FE9; border-radius: 5px; }
+            QSlider::groove:horizontal { height: 6px; background: #E5E7EB; border-radius: 3px; }
+            QSlider::sub-page:horizontal { background: #5B4FE9; border-radius: 3px; }
+            QSlider::handle:horizontal { background: #5B4FE9; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }
+            QFrame#BottomBar { background: #FFFFFF; border-top: 1px solid #E5E7EB; }
+            QScrollArea { background: transparent; }
+        """,
+    },
+    "studio_dark": {
+        "name": "Studio Dark (มืดเขียวมิ้นต์)",
+        "is_dark": True,
+        "title_color": "#F3F4F6",
+        "accent_text": "#2DD4BF",
+        "muted_text": "#9CA3AF",
+        "unit_text": "#E5E7EB",
+        "qss": """
+            QMainWindow, QWidget { background-color: #12161F; color: #E5E7EB; font-family: "__BODY_FONT__", "Tahoma"; }
+            QMainWindow > QWidget { background-color: #12161F; }
+            QGroupBox { background: #1A1F2B; border: 1px solid #2A3142; border-radius: 12px; margin-top: 14px; padding: 12px 10px 10px; font-weight: bold; color: #2DD4BF; font-family: "__HEADING_FONT__", "Tahoma"; }
+            QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
+            QFrame#ToolGroupFrame { background: #1A1F2B; border: 1px solid #2A3142; border-radius: 9px; }
+            QPushButton { background: #232938; border: 1px solid #323A4E; border-radius: 8px; padding: 6px 8px; color: #E5E7EB; }
+            QPushButton:hover { background: #2D3548; border-color: #2DD4BF; }
+            QPushButton:pressed { background: #1D2230; }
+            QPushButton:disabled { background: #171B26; color: #4B5563; border-color: #232938; }
+            QPushButton#PrimaryBtn { background: #232938; color: #F3F4F6; border: 1px solid #3A445C; font-weight: bold; }
+            QPushButton#PrimaryBtn:hover { background: #2D3548; border-color: #2DD4BF; }
+            QPushButton#TealBtn { background: #22C5A5; color: #0B1917; border: none; font-weight: bold; }
+            QPushButton#TealBtn:hover { background: #2DD4BF; }
+            QPushButton#PurpleBtn { background: #8B5CF6; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PurpleBtn:hover { background: #A78BFA; }
+            QPushButton#ExportBtn { background: #22C5A5; color: #0B1917; border: none; font-weight: bold; padding: 8px 10px; }
+            QPushButton#ExportBtn:hover { background: #2DD4BF; }
+            QPushButton#StopBtn { background: #3B2328; color: #FDA4AF; border: 1px solid #5C2B34; font-weight: bold; padding: 8px 10px; }
+            QPushButton#StopBtn:hover { background: #4C2A31; }
+            QRadioButton { background: #1A1F2B; color: #9CA3AF; border: 1px solid #2D3548; border-radius: 8px; padding: 4px 8px; spacing: 5px; font-weight: normal; }
+            QRadioButton:hover { background: #232938; border-color: #2DD4BF; }
+            QRadioButton:checked { background: #22C5A5; color: #0B1917; border: 1px solid #22C5A5; font-weight: bold; }
+            QRadioButton::indicator { width: 14px; height: 14px; border-radius: 8px; border: 2px solid #6B7280; background: #12161F; }
+            QRadioButton::indicator:checked { border: 4px solid #0B1917; background: #2DD4BF; }
+            QTableWidget::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #4B5563; background: #12161F; }
+            QTableWidget::indicator:checked { background: #22C5A5; border: 1px solid #22C5A5; }
+            QTableWidget { background: #161B26; alternate-background-color: #1B212E; border: 1px solid #2A3142; border-radius: 10px; gridline-color: #232938; selection-background-color: #1B3B3A; selection-color: #FFFFFF; color: #E5E7EB; }
+            QHeaderView::section { background: #1F2534; border: none; border-bottom: 1px solid #2A3142; padding: 8px 6px; font-weight: bold; color: #9CA3AF; }
+            QLineEdit, QComboBox { background: #12161F; color: #E5E7EB; border: 1px solid #2D3548; border-radius: 8px; padding: 5px 7px; selection-background-color: #1E4D49; }
+            QComboBox QAbstractItemView { background: #1A1F2B; color: #E5E7EB; selection-background-color: #22C5A5; selection-color: #0B1917; }
+            QLineEdit:focus, QComboBox:focus { border: 1px solid #2DD4BF; }
+            QLineEdit#StepInput { background: #12161F; color: #F3F4F6; border: 1px solid #323A4E; border-radius: 6px; padding: 2px 4px; font-size: 14px; font-weight: bold; min-height: 24px; }
+            QPushButton#StepMiniBtn { background: #232938; color: #E5E7EB; border: 1px solid #323A4E; border-radius: 4px; padding: 0; font-size: 12px; font-weight: bold; }
+            QPushButton#StepMiniBtn:hover { background: #2D3548; border-color: #2DD4BF; }
+            QProgressBar { border: 1px solid #2A3142; border-radius: 6px; background: #12161F; text-align: center; height: 18px; color: #E5E7EB; }
+            QProgressBar::chunk { background: #22C5A5; border-radius: 5px; }
+            QSlider::groove:horizontal { height: 6px; background: #2A3142; border-radius: 3px; }
+            QSlider::sub-page:horizontal { background: #22C5A5; border-radius: 3px; }
+            QSlider::handle:horizontal { background: #F3F4F6; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }
+            QFrame#BottomBar { background: #161B26; border-top: 1px solid #2A3142; }
+            QScrollArea { background: transparent; }
+        """,
+    },
+    "calm": {
+        "name": "Calm (เขียวสบายตา)",
+        "is_dark": False,
+        "title_color": "#23483F",
+        "accent_text": "#315D55",
+        "muted_text": "#65766F",
+        "unit_text": "#263632",
+        "qss": """
+            QMainWindow, QWidget { background-color: #F3F7F6; color: #263632; font-family: "__BODY_FONT__", "Tahoma"; }
+            QMainWindow > QWidget { background-color: #F3F7F6; }
+            QGroupBox { background: #FFFFFF; border: 1px solid #DFE9E5; border-radius: 10px; margin-top: 14px; padding: 12px 10px 10px; font-weight: bold; color: #315D55; font-family: "__HEADING_FONT__", "Tahoma"; }
+            QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
+            QFrame#ToolGroupFrame { background: #FFFFFF; border: 1px solid #E1E9E6; border-radius: 8px; }
+            QPushButton { background: #FFFFFF; border: 1px solid #D7E2DE; border-radius: 7px; padding: 6px 8px; color: #354842; }
+            QPushButton:hover { background: #EDF5F2; border-color: #A7C9BD; }
+            QPushButton:pressed { background: #E2EFEA; }
+            QPushButton:disabled { background: #F0F2F1; color: #A3AEAA; border-color: #E4E9E6; }
+            QPushButton#PrimaryBtn { background: #285F56; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PrimaryBtn:hover { background: #214F48; }
+            QPushButton#TealBtn { background: #548C7D; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#TealBtn:hover { background: #437768; }
+            QPushButton#PurpleBtn { background: #6C9385; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PurpleBtn:hover { background: #587E71; }
+            QPushButton#ExportBtn { background: #258274; color: #FFFFFF; border: none; font-weight: bold; padding: 8px 10px; }
+            QPushButton#ExportBtn:hover { background: #1E6E62; }
+            QPushButton#StopBtn { background: #64736D; color: #FFFFFF; border: none; font-weight: bold; padding: 8px 10px; }
+            QRadioButton { background: #F8FAF9; color: #42534D; border: 1px solid #DCE6E2; border-radius: 7px; padding: 4px 8px; spacing: 5px; font-weight: normal; }
+            QRadioButton:hover { background: #EDF5F2; border-color: #B6D0C6; }
+            QRadioButton:checked { background: #E6F1EC; color: #285F56; border: 1px solid #78A99A; font-weight: bold; }
+            QRadioButton::indicator { width: 14px; height: 14px; border-radius: 8px; border: 2px solid #92A69E; background: #FFFFFF; }
+            QRadioButton::indicator:checked { border: 4px solid #3D796B; background: #FFFFFF; }
+            QTableWidget::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #94AAA1; background: #FFFFFF; }
+            QTableWidget::indicator:checked { background: #3E806F; border: 1px solid #3E806F; }
+            QTableWidget { background: #FFFFFF; alternate-background-color: #FAFCFB; border: 1px solid #DFE7E3; border-radius: 9px; gridline-color: #EEF2F0; selection-background-color: #D6EBE3; selection-color: #1F352E; }
+            QHeaderView::section { background: #F5F8F6; border: none; border-bottom: 1px solid #DCE6E1; padding: 8px 6px; font-weight: bold; color: #50635B; }
+            QLineEdit, QComboBox { background: #FFFFFF; border: 1px solid #D6E1DC; border-radius: 7px; padding: 5px 7px; selection-background-color: #C9E1D7; }
+            QLineEdit:focus, QComboBox:focus { border: 1px solid #70A493; }
+            QLineEdit#StepInput { background: #FFFFFF; color: #263C35; border: 1px solid #C9D9D2; border-radius: 6px; padding: 2px 4px; font-size: 14px; font-weight: bold; min-height: 24px; }
+            QPushButton#StepMiniBtn { background: #F3F7F5; color: #39574E; border: 1px solid #D3E0DA; border-radius: 4px; padding: 0; font-size: 12px; font-weight: bold; }
+            QPushButton#StepMiniBtn:hover { background: #E3F0EA; border-color: #8DB6A7; }
+            QProgressBar { border: 1px solid #D8E3DE; border-radius: 6px; background: #F0F4F2; text-align: center; height: 18px; color: #51635C; }
+            QProgressBar::chunk { background: #5A9A86; border-radius: 5px; }
+            QSlider::groove:horizontal { height: 6px; background: #E4ECE8; border-radius: 3px; }
+            QSlider::sub-page:horizontal { background: #548C7D; border-radius: 3px; }
+            QSlider::handle:horizontal { background: #3D796B; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }
+            QFrame#BottomBar { background: #FFFFFF; border-top: 1px solid #DFE8E3; }
+            QScrollArea { background: transparent; }
+        """,
+    },
+    "soft": {
+        "name": "Soft (ครีมอบอุ่น)",
+        "is_dark": False,
+        "title_color": "#5C4033",
+        "accent_text": "#7A5542",
+        "muted_text": "#8C766A",
+        "unit_text": "#3E2F28",
+        "qss": """
+            QMainWindow, QWidget { background-color: #FAF6F0; color: #3E2F28; font-family: "__BODY_FONT__", "Tahoma"; }
+            QMainWindow > QWidget { background-color: #FAF6F0; }
+            QGroupBox { background: #FFFFFF; border: 1px solid #E8DFD5; border-radius: 10px; margin-top: 14px; padding: 12px 10px 10px; font-weight: bold; color: #7A5542; font-family: "__HEADING_FONT__", "Tahoma"; }
+            QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
+            QFrame#ToolGroupFrame { background: #FFFFFF; border: 1px solid #E6DDD3; border-radius: 8px; }
+            QPushButton { background: #FFFFFF; border: 1px solid #DFD4C8; border-radius: 7px; padding: 6px 8px; color: #4A382E; }
+            QPushButton:hover { background: #F6EFE6; border-color: #C7B29E; }
+            QPushButton:pressed { background: #EDE2D5; }
+            QPushButton:disabled { background: #F4EFEA; color: #B5A79C; border-color: #E8DFD5; }
+            QPushButton#PrimaryBtn { background: #8B5E3C; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PrimaryBtn:hover { background: #734C30; }
+            QPushButton#TealBtn { background: #A67B5B; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#TealBtn:hover { background: #8F674A; }
+            QPushButton#PurpleBtn { background: #9C6F56; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PurpleBtn:hover { background: #845C46; }
+            QPushButton#ExportBtn { background: #6D8B74; color: #FFFFFF; border: none; font-weight: bold; padding: 8px 10px; }
+            QPushButton#ExportBtn:hover { background: #5A7560; }
+            QPushButton#StopBtn { background: #7D7068; color: #FFFFFF; border: none; font-weight: bold; padding: 8px 10px; }
+            QRadioButton { background: #FCF9F5; color: #544137; border: 1px solid #E3D9CE; border-radius: 7px; padding: 4px 8px; spacing: 5px; font-weight: normal; }
+            QRadioButton:hover { background: #F6EFE6; border-color: #C9B49F; }
+            QRadioButton:checked { background: #F2E6D8; color: #6E472B; border: 1px solid #B58B67; font-weight: bold; }
+            QRadioButton::indicator { width: 14px; height: 14px; border-radius: 8px; border: 2px solid #A89485; background: #FFFFFF; }
+            QRadioButton::indicator:checked { border: 4px solid #8B5E3C; background: #FFFFFF; }
+            QTableWidget::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #B09B8C; background: #FFFFFF; }
+            QTableWidget::indicator:checked { background: #8B5E3C; border: 1px solid #8B5E3C; }
+            QTableWidget { background: #FFFFFF; alternate-background-color: #FDFBF7; border: 1px solid #E8DFD5; border-radius: 9px; gridline-color: #F2EBE2; selection-background-color: #EFE0CE; selection-color: #3E2F28; }
+            QHeaderView::section { background: #F7F1E9; border: none; border-bottom: 1px solid #E3D8CC; padding: 8px 6px; font-weight: bold; color: #6B5344; }
+            QLineEdit, QComboBox { background: #FFFFFF; border: 1px solid #DFD4C8; border-radius: 7px; padding: 5px 7px; selection-background-color: #E3CEB8; }
+            QLineEdit:focus, QComboBox:focus { border: 1px solid #B58B67; }
+            QLineEdit#StepInput { background: #FFFFFF; color: #3E2F28; border: 1px solid #D6C7B8; border-radius: 6px; padding: 2px 4px; font-size: 14px; font-weight: bold; min-height: 24px; }
+            QPushButton#StepMiniBtn { background: #F7F1E9; color: #5C4033; border: 1px solid #DDD0C2; border-radius: 4px; padding: 0; font-size: 12px; font-weight: bold; }
+            QPushButton#StepMiniBtn:hover { background: #EDE2D5; border-color: #B58B67; }
+            QProgressBar { border: 1px solid #E3D8CC; border-radius: 6px; background: #F5EFE7; text-align: center; height: 18px; color: #5C4033; }
+            QProgressBar::chunk { background: #A67B5B; border-radius: 5px; }
+            QSlider::groove:horizontal { height: 6px; background: #E9E0D6; border-radius: 3px; }
+            QSlider::sub-page:horizontal { background: #A67B5B; border-radius: 3px; }
+            QSlider::handle:horizontal { background: #8B5E3C; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }
+            QFrame#BottomBar { background: #FFFFFF; border-top: 1px solid #E8DFD5; }
+            QScrollArea { background: transparent; }
+        """,
+    },
+    "dark": {
+        "name": "Dark (โหมดมืด)",
+        "is_dark": True,
+        "title_color": "#E6EDF3",
+        "accent_text": "#7EE787",
+        "muted_text": "#8B949E",
+        "unit_text": "#E6EDF3",
+        "qss": """
+            QMainWindow, QWidget { background-color: #0D1117; color: #E6EDF3; font-family: "__BODY_FONT__", "Tahoma"; }
+            QMainWindow > QWidget { background-color: #0D1117; }
+            QGroupBox { background: #161B22; border: 1px solid #30363D; border-radius: 10px; margin-top: 14px; padding: 12px 10px 10px; font-weight: bold; color: #7EE787; font-family: "__HEADING_FONT__", "Tahoma"; }
+            QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
+            QFrame#ToolGroupFrame { background: #161B22; border: 1px solid #30363D; border-radius: 8px; }
+            QPushButton { background: #21262D; border: 1px solid #363B42; border-radius: 7px; padding: 6px 8px; color: #E6EDF3; }
+            QPushButton:hover { background: #30363D; border-color: #58A6FF; }
+            QPushButton:pressed { background: #1F242C; }
+            QPushButton:disabled { background: #161B22; color: #484F58; border-color: #21262D; }
+            QPushButton#PrimaryBtn { background: #238636; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PrimaryBtn:hover { background: #2EA043; }
+            QPushButton#TealBtn { background: #1F6FEB; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#TealBtn:hover { background: #388BFD; }
+            QPushButton#PurpleBtn { background: #8957E5; color: #FFFFFF; border: none; font-weight: bold; }
+            QPushButton#PurpleBtn:hover { background: #A371F7; }
+            QPushButton#ExportBtn { background: #238636; color: #FFFFFF; border: none; font-weight: bold; padding: 8px 10px; }
+            QPushButton#ExportBtn:hover { background: #2EA043; }
+            QPushButton#StopBtn { background: #484F58; color: #FFFFFF; border: none; font-weight: bold; padding: 8px 10px; }
+            QRadioButton { background: #161B22; color: #C9D1D9; border: 1px solid #30363D; border-radius: 7px; padding: 4px 8px; spacing: 5px; font-weight: normal; }
+            QRadioButton:hover { background: #21262D; border-color: #58A6FF; }
+            QRadioButton:checked { background: #1B2A22; color: #7EE787; border: 1px solid #2EA043; font-weight: bold; }
+            QRadioButton::indicator { width: 14px; height: 14px; border-radius: 8px; border: 2px solid #6E7681; background: #0D1117; }
+            QRadioButton::indicator:checked { border: 4px solid #3FB950; background: #0D1117; }
+            QTableWidget::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #6E7681; background: #0D1117; }
+            QTableWidget::indicator:checked { background: #2EA043; border: 1px solid #2EA043; }
+            QTableWidget { background: #161B22; alternate-background-color: #1C2128; border: 1px solid #30363D; border-radius: 9px; gridline-color: #262C36; selection-background-color: #1F4D36; selection-color: #FFFFFF; color: #E6EDF3; }
+            QHeaderView::section { background: #21262D; border: none; border-bottom: 1px solid #30363D; padding: 8px 6px; font-weight: bold; color: #C9D1D9; }
+            QLineEdit, QComboBox { background: #0D1117; color: #E6EDF3; border: 1px solid #30363D; border-radius: 7px; padding: 5px 7px; selection-background-color: #264F78; }
+            QComboBox QAbstractItemView { background: #161B22; color: #E6EDF3; selection-background-color: #238636; }
+            QLineEdit:focus, QComboBox:focus { border: 1px solid #58A6FF; }
+            QLineEdit#StepInput { background: #0D1117; color: #E6EDF3; border: 1px solid #30363D; border-radius: 6px; padding: 2px 4px; font-size: 14px; font-weight: bold; min-height: 24px; }
+            QPushButton#StepMiniBtn { background: #21262D; color: #E6EDF3; border: 1px solid #363B42; border-radius: 4px; padding: 0; font-size: 12px; font-weight: bold; }
+            QPushButton#StepMiniBtn:hover { background: #30363D; border-color: #58A6FF; }
+            QProgressBar { border: 1px solid #30363D; border-radius: 6px; background: #0D1117; text-align: center; height: 18px; color: #E6EDF3; }
+            QProgressBar::chunk { background: #2EA043; border-radius: 5px; }
+            QSlider::groove:horizontal { height: 6px; background: #30363D; border-radius: 3px; }
+            QSlider::sub-page:horizontal { background: #2EA043; border-radius: 3px; }
+            QSlider::handle:horizontal { background: #3FB950; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }
+            QFrame#BottomBar { background: #161B22; border-top: 1px solid #30363D; }
+            QScrollArea { background: transparent; }
+        """,
+    },
+}
+
+
+def load_bundled_fonts():
+    """โหลดไฟล์ฟอนต์ .ttf / .otf จากโฟลเดอร์ fonts ข้างโปรแกรมอัตโนมัติ (รองรับ PyInstaller ด้วย)"""
+    candidate_dirs = [os.path.join(BASE_DIR, "fonts")]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate_dirs.append(os.path.join(meipass, "fonts"))
+
+    loaded = 0
+    for fdir in candidate_dirs:
+        if os.path.isdir(fdir):
+            for root, _, files in os.walk(fdir):
+                for fname in files:
+                    if fname.lower().endswith((".ttf", ".otf")):
+                        fpath = os.path.join(root, fname)
+                        if QFontDatabase.addApplicationFont(fpath) != -1:
+                            loaded += 1
+    return loaded
+
+
+def resolve_font_family(candidates):
+    """เช็กว่าเครื่องหรือโฟลเดอร์ fonts มีฟอนต์ที่ต้องการหรือไม่ ถ้าไม่มีคืนค่า Tahoma"""
+    installed = {fam.lower(): fam for fam in QFontDatabase.families()}
+    for cand in candidates:
+        match = installed.get(cand.lower())
+        if match:
+            return match, True
+    return "Tahoma", False
+
 
 def load_categories():
     if os.path.exists(CONFIG_FILE):
@@ -141,6 +497,26 @@ def save_glossary(words):
     try:
         with open(GLOSSARY_FILE, "w", encoding="utf-8") as f:
             json.dump(words, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def load_settings():
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return {"theme": "calm", "font": "tahoma"}
+
+
+def save_settings(settings):
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(settings, f, ensure_ascii=False, indent=2)
     except Exception:
         pass
 
@@ -196,12 +572,12 @@ def format_srt_time(seconds):
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def get_contrast_text_color(hex_color):
+def get_contrast_text_color(hex_color, is_dark_theme=False):
     if not hex_color:
-        return QColor("#1F2937")
+        return QColor("#E6EDF3") if is_dark_theme else QColor("#1F2937")
     c = QColor(hex_color)
     if not c.isValid():
-        return QColor("#1F2937")
+        return QColor("#E6EDF3") if is_dark_theme else QColor("#1F2937")
     luminance = (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue())
     return QColor("#1A1A1A") if luminance > 128 else QColor("#FFFFFF")
 
@@ -617,13 +993,26 @@ class SermonTranscriberApp(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("โปรแกรมตัดต่อโอวาทแบบเลือกประโยค (GPU Edition v13)")
-        self.resize(1400, 830)
+        self.resize(1420, 840)
 
         self.audio_path = None
         self.audio_duration = 0.0
         self.transcript_data = []
         self.categories = load_categories()
         self.glossary_words = load_glossary()
+        self.settings = load_settings()
+
+        self.current_theme_key = self.settings.get("theme", "calm")
+        if self.current_theme_key not in THEMES:
+            self.current_theme_key = "calm"
+
+        self.current_font_key = self.settings.get("font", "tahoma")
+        if self.current_font_key not in FONT_PRESETS:
+            self.current_font_key = "tahoma"
+
+        self.active_body_font = "Tahoma"
+        self.active_heading_font = "Tahoma"
+
         self.font_size = 13
         self.current_row = -1
         self._is_updating_table = False
@@ -644,223 +1033,92 @@ class SermonTranscriberApp(QMainWindow):
         self.player.positionChanged.connect(self.on_player_position_changed)
         self.player.durationChanged.connect(self.on_player_duration_changed)
 
-        self.apply_stylesheet()
         self.init_ui()
-        self.apply_font_size()
+        self.apply_theme_and_font(save=False)
         self.refresh_category_combos()
         self.update_bottom_status()
 
-    def apply_stylesheet(self):
-        self.setStyleSheet("""
-            QMainWindow, QWidget {
-                background-color: #F4F6F9;
-                color: #1F2937;
-                font-family: "Tahoma";
-            }
-            QGroupBox {
-                background-color: #FFFFFF;
-                border: 1px solid #D1D5DB;
-                border-radius: 6px;
-                margin-top: 12px;
-                padding: 12px 10px 10px 10px;
-                font-weight: bold;
-                color: #1E3A5F;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px;
-            }
-            QFrame#ToolGroupFrame {
-                background-color: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 6px;
-            }
-            QPushButton {
-                background-color: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 5px;
-                padding: 5px 9px;
-                color: #1F2937;
-            }
-            QPushButton:hover {
-                background-color: #EFF6FF;
-                border-color: #93C5FD;
-            }
-            QPushButton:disabled {
-                background-color: #E5E7EB;
-                color: #9CA3AF;
-            }
-            QPushButton#PrimaryBtn {
-                background-color: #1E4E79;
-                color: #FFFFFF;
-                border: none;
-                font-weight: bold;
-            }
-            QPushButton#PrimaryBtn:hover {
-                background-color: #163B5C;
-            }
-            QPushButton#TealBtn {
-                background-color: #0284C7;
-                color: #FFFFFF;
-                border: none;
-                font-weight: bold;
-            }
-            QPushButton#TealBtn:hover {
-                background-color: #0369A1;
-            }
-            QPushButton#PurpleBtn {
-                background-color: #7E22CE;
-                color: #FFFFFF;
-                border: none;
-                font-weight: bold;
-            }
-            QPushButton#PurpleBtn:hover {
-                background-color: #6B21A8;
-            }
-            QPushButton#ExportBtn {
-                background-color: #1B7A78;
-                color: #FFFFFF;
-                border: none;
-                font-weight: bold;
-                padding: 9px 12px;
-            }
-            QPushButton#ExportBtn:hover {
-                background-color: #145E5C;
-            }
-            QPushButton#StopBtn {
-                background-color: #374151;
-                color: #FFFFFF;
-                border: none;
-                font-weight: bold;
-                padding: 9px 12px;
-            }
-            QRadioButton {
-                background-color: #F8FAFC;
-                color: #334155;
-                border: 1px solid #CBD5E1;
-                border-radius: 5px;
-                padding: 4px 8px;
-                spacing: 6px;
-                font-weight: normal;
-            }
-            QRadioButton:hover {
-                background-color: #EFF6FF;
-                border-color: #93C5FD;
-            }
-            QRadioButton:checked {
-                background-color: #DBEAFE;
-                color: #1E3A8A;
-                border: 1px solid #2563EB;
-                font-weight: bold;
-            }
-            QRadioButton::indicator {
-                width: 14px;
-                height: 14px;
-                border-radius: 8px;
-                border: 2px solid #64748B;
-                background-color: #FFFFFF;
-            }
-            QRadioButton::indicator:checked {
-                border: 4px solid #1E4E79;
-                background-color: #FFFFFF;
-            }
-            QTableWidget::indicator {
-                width: 16px;
-                height: 16px;
-                border-radius: 3px;
-                border: 1px solid #64748B;
-                background-color: #FFFFFF;
-            }
-            QTableWidget::indicator:checked {
-                background-color: #1E4E79;
-                border: 1px solid #1E4E79;
-            }
-            QTableWidget {
-                background-color: #FFFFFF;
-                border: 1px solid #D1D5DB;
-                gridline-color: #E5E7EB;
-                selection-background-color: #BAE6FD;
-                selection-color: #0F172A;
-            }
-            QTableWidget::item:selected {
-                background-color: #BAE6FD;
-                color: #0F172A;
-            }
-            QHeaderView::section {
-                background-color: #F8FAFC;
-                border: none;
-                border-bottom: 1px solid #CBD5E1;
-                border-right: 1px solid #E5E7EB;
-                padding: 6px;
-                font-weight: bold;
-                color: #334155;
-            }
-            QLineEdit, QComboBox {
-                background-color: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 4px;
-                padding: 4px 6px;
-            }
-            QLineEdit#StepInput {
-                background-color: #FFFFFF;
-                color: #0F172A;
-                border: 1px solid #94A3B8;
-                border-radius: 4px;
-                padding: 2px 4px;
-                font-size: 14px;
-                font-weight: bold;
-                min-height: 24px;
-            }
-            QPushButton#StepMiniBtn {
-                background-color: #F1F5F9;
-                color: #0F172A;
-                border: 1px solid #94A3B8;
-                border-radius: 3px;
-                padding: 0px;
-                font-size: 12px;
-                font-weight: bold;
-            }
-            QPushButton#StepMiniBtn:hover {
-                background-color: #DBEAFE;
-                border-color: #2563EB;
-            }
-            QProgressBar {
-                border: 1px solid #CBD5E1;
-                border-radius: 4px;
-                background-color: #E5E7EB;
-                text-align: center;
-                height: 18px;
-            }
-            QProgressBar::chunk {
-                background-color: #1B7A78;
-                border-radius: 3px;
-            }
-            QSlider::groove:horizontal {
-                height: 6px;
-                background: #E2E8F0;
-                border-radius: 3px;
-            }
-            QSlider::sub-page:horizontal {
-                background: #1E4E79;
-                border-radius: 3px;
-            }
-            QSlider::handle:horizontal {
-                background: #1E4E79;
-                width: 14px;
-                height: 14px;
-                margin: -4px 0;
-                border-radius: 7px;
-            }
-            QFrame#BottomBar {
-                background-color: #FFFFFF;
-                border-top: 1px solid #D1D5DB;
-            }
-        """)
+    def apply_theme_and_font(self, save=True):
+        theme = THEMES.get(self.current_theme_key, THEMES["calm"])
+        font_preset = FONT_PRESETS.get(self.current_font_key, FONT_PRESETS["tahoma"])
+
+        body_font, body_ok = resolve_font_family(font_preset["body"])
+        heading_font, heading_ok = resolve_font_family(font_preset["heading"])
+        self.active_body_font = body_font
+        self.active_heading_font = heading_font
+
+        qss = (
+            theme["qss"]
+            .replace("__BODY_FONT__", body_font)
+            .replace("__HEADING_FONT__", heading_font)
+        )
+        self.setStyleSheet(qss)
+
+        # อัปเดตฟอนต์หลักของแอปและตาราง
+        QApplication.instance().setFont(QFont(body_font, 10))
+        self.apply_font_size()
+
+        # อัปเดตสีและฟอนต์หัวข้อเฉพาะจุดให้เข้ากับธีม
+        self.title_lbl.setStyleSheet(
+            f'font-family: "{heading_font}", "Tahoma"; font-size: 18px; font-weight: bold; color: {theme["title_color"]};'
+        )
+        self.lbl_seg_unit.setStyleSheet(f"color: {theme['accent_text']}; font-size: 13px; font-weight: bold;")
+        self.lbl_pad_s.setStyleSheet(f"color: {theme['accent_text']}; font-size: 13px; font-weight: bold;")
+        self.lbl_pad_e.setStyleSheet(f"color: {theme['accent_text']}; font-size: 13px; font-weight: bold;")
+        self.lbl_unit_s.setStyleSheet(f"color: {theme['unit_text']}; font-size: 13px;")
+        self.lbl_unit_e.setStyleSheet(f"color: {theme['unit_text']}; font-size: 13px;")
+        self.lbl_file_info.setStyleSheet(f"color: {theme['muted_text']}; font-weight: normal; padding: 4px 2px;")
+        self.lbl_progress_status.setStyleSheet(f"color: {theme['muted_text']}; font-weight: normal; font-size: 12px;")
+        self.lbl_player_now.setStyleSheet(f"color: {theme['accent_text']}; font-weight: bold; font-size: 12px;")
+        self.lbl_bottom_summary.setStyleSheet(f"font-weight: bold; color: {theme['accent_text']}; font-size: 13px;")
+        self.lbl_tip.setStyleSheet(f"color: {theme['muted_text']}; font-size: 12px;")
+
+        # แจ้งเตือนหากไม่พบฟอนต์ที่เลือกในเครื่องหรือโฟลเดอร์ fonts
+        if not body_ok or not heading_ok:
+            missing = []
+            if not body_ok:
+                missing.append(font_preset["body"][0])
+            if not heading_ok and font_preset["heading"][0] not in missing:
+                missing.append(font_preset["heading"][0])
+            self.lbl_progress_status.setText(
+                f"⚠️ ไม่พบฟอนต์ {', '.join(missing)} ในเครื่องหรือโฟลเดอร์ fonts (ใช้ {body_font} แทน)"
+            )
+        elif save:
+            self.lbl_progress_status.setText(f"เปลี่ยนธีม/ฟอนต์แล้ว ({font_preset['name']})")
+
+        # รีเฟรชสีตัวอักษรในตารางให้เข้ากับธีม (เช่น โหมดมืด)
+        if self.transcript_data:
+            self._is_updating_table = True
+            for r, item in enumerate(self.transcript_data):
+                cat = self.get_category_by_id(item.get("cat_id", self.categories[0]["id"]))
+                self.apply_row_color(r, cat["color"])
+            self._is_updating_table = False
+
+        if save:
+            self.settings["theme"] = self.current_theme_key
+            self.settings["font"] = self.current_font_key
+            save_settings(self.settings)
+
+    def on_theme_changed(self, index):
+        if index < 0:
+            return
+        key = self.combo_theme.itemData(index)
+        if key and key in THEMES:
+            self.current_theme_key = key
+            self.apply_theme_and_font(save=True)
+
+    def on_font_changed(self, index):
+        if index < 0:
+            return
+        key = self.combo_font.itemData(index)
+        if key and key in FONT_PRESETS:
+            self.current_font_key = key
+            self.apply_theme_and_font(save=True)
 
     def _make_group_frame(self):
         frame = QFrame()
         frame.setObjectName("ToolGroupFrame")
+        frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(6, 3, 6, 3)
         lay.setSpacing(4)
@@ -870,18 +1128,17 @@ class SermonTranscriberApp(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         main_vbox = QVBoxLayout(central)
-        main_vbox.setContentsMargins(10, 8, 10, 6)
-        main_vbox.setSpacing(6)
+        main_vbox.setContentsMargins(14, 10, 14, 8)
+        main_vbox.setSpacing(8)
 
         header_bar = QHBoxLayout()
-        title_lbl = QLabel("โปรแกรมตัดต่อโอวาทแบบเลือกประโยค")
-        title_lbl.setStyleSheet("font-size: 17px; font-weight: bold; color: #0F172A;")
-        header_bar.addWidget(title_lbl)
+        self.title_lbl = QLabel("โปรแกรมตัดต่อโอวาทแบบเลือกประโยค")
+        header_bar.addWidget(self.title_lbl)
 
-        header_bar.addSpacing(14)
+        header_bar.addSpacing(12)
         self.txt_search = QLineEdit()
         self.txt_search.setPlaceholderText("🔍 ค้นหาคำในบทเทศน์...")
-        self.txt_search.setFixedWidth(250)
+        self.txt_search.setFixedWidth(215)
         self.txt_search.textChanged.connect(self.filter_table_by_search)
         header_bar.addWidget(self.txt_search)
 
@@ -892,10 +1149,38 @@ class SermonTranscriberApp(QMainWindow):
 
         header_bar.addStretch()
 
-        self.lbl_font = QLabel(f"ฟอนต์: ({self.font_size} pt)")
-        self.btn_font_minus = QPushButton("ก- (ลด)")
+        header_bar.addWidget(QLabel("ธีม:"))
+        self.combo_theme = QComboBox()
+        self.combo_theme.setFixedWidth(165)
+        for key, info in THEMES.items():
+            self.combo_theme.addItem(info["name"], key)
+        idx_theme = self.combo_theme.findData(self.current_theme_key)
+        if idx_theme >= 0:
+            self.combo_theme.setCurrentIndex(idx_theme)
+        self.combo_theme.currentIndexChanged.connect(self.on_theme_changed)
+        header_bar.addWidget(self.combo_theme)
+
+        header_bar.addSpacing(6)
+        header_bar.addWidget(QLabel("ฟอนต์:"))
+        self.combo_font = QComboBox()
+        self.combo_font.setFixedWidth(155)
+        for key, info in FONT_PRESETS.items():
+            self.combo_font.addItem(info["name"], key)
+        idx_font = self.combo_font.findData(self.current_font_key)
+        if idx_font >= 0:
+            self.combo_font.setCurrentIndex(idx_font)
+        self.combo_font.currentIndexChanged.connect(self.on_font_changed)
+        header_bar.addWidget(self.combo_font)
+
+        header_bar.addSpacing(8)
+        self.lbl_font = QLabel(f"({self.font_size} pt)")
+        self.btn_font_minus = QPushButton("ก-")
+        self.btn_font_minus.setFixedWidth(34)
+        self.btn_font_minus.setToolTip("ลดขนาดฟอนต์ในตาราง")
         self.btn_font_minus.clicked.connect(self.decrease_font)
-        self.btn_font_plus = QPushButton("ก+ (ขยาย)")
+        self.btn_font_plus = QPushButton("ก+")
+        self.btn_font_plus.setFixedWidth(34)
+        self.btn_font_plus.setToolTip("ขยายขนาดฟอนต์ในตาราง")
         self.btn_font_plus.clicked.connect(self.increase_font)
 
         header_bar.addWidget(self.lbl_font)
@@ -908,10 +1193,10 @@ class SermonTranscriberApp(QMainWindow):
         left_panel = QWidget()
         left_layout = QVBoxLayout(left_panel)
         left_layout.setContentsMargins(0, 0, 4, 0)
-        left_layout.setSpacing(5)
+        left_layout.setSpacing(6)
 
         top_tool_1 = QHBoxLayout()
-        top_tool_1.setSpacing(5)
+        top_tool_1.setSpacing(6)
 
         # กลุ่มเฟรมที่ 1: ทั้งหมด | ยกเลิก | สลับ | รวม...ประโยค
         f1, f1_lay = self._make_group_frame()
@@ -931,24 +1216,23 @@ class SermonTranscriberApp(QMainWindow):
         f1_lay.addWidget(self.btn_merge_rows)
         top_tool_1.addWidget(f1)
 
-        # กลุ่มเฟรมที่ 2: + ท่อนเนื้อเรื่อง -
+        # กลุ่มเฟรมที่ 2: - ท่อนเนื้อเรื่อง +
         f2, f2_lay = self._make_group_frame()
-        self.btn_add_segment = QPushButton("+")
-        self.btn_add_segment.setFixedWidth(28)
-        self.btn_add_segment.setToolTip("เพิ่มท่อนเนื้อเรื่องใหม่ด้วยตัวเอง")
-        self.btn_add_segment.clicked.connect(self.add_custom_segment)
-
-        lbl_seg_unit = QLabel("ท่อนเนื้อเรื่อง")
-        lbl_seg_unit.setStyleSheet("color: #1E3A5F; font-size: 13px; font-weight: bold;")
-
         self.btn_del_segment = QPushButton("-")
         self.btn_del_segment.setFixedWidth(28)
         self.btn_del_segment.setToolTip("ลบท่อนเนื้อเรื่องที่ไฮไลต์เลือกอยู่")
         self.btn_del_segment.clicked.connect(self.delete_selected_segments)
 
-        f2_lay.addWidget(self.btn_add_segment)
-        f2_lay.addWidget(lbl_seg_unit)
+        self.lbl_seg_unit = QLabel("ท่อนเนื้อเรื่อง")
+
+        self.btn_add_segment = QPushButton("+")
+        self.btn_add_segment.setFixedWidth(28)
+        self.btn_add_segment.setToolTip("เพิ่มท่อนเนื้อเรื่องใหม่ด้วยตัวเอง")
+        self.btn_add_segment.clicked.connect(self.add_custom_segment)
+
         f2_lay.addWidget(self.btn_del_segment)
+        f2_lay.addWidget(self.lbl_seg_unit)
+        f2_lay.addWidget(self.btn_add_segment)
         top_tool_1.addWidget(f2)
 
         # กลุ่มเฟรมที่ 3: เลือกเฉพาะ ... | ชนิด (Combo) | ชนิด/สี
@@ -957,7 +1241,7 @@ class SermonTranscriberApp(QMainWindow):
         self.btn_check_cat.clicked.connect(self.check_rows_by_category)
 
         self.combo_batch_cat = QComboBox()
-        self.combo_batch_cat.setMinimumWidth(110)
+        self.combo_batch_cat.setMinimumWidth(105)
         self.combo_batch_cat.setToolTip("ไฮไลต์แถวที่ต้องการแล้วเลือกชนิดที่นี่เพื่อเปลี่ยนทันที")
         self.combo_batch_cat.activated.connect(self.on_combo_category_activated)
         self.combo_batch_cat.currentIndexChanged.connect(self.update_check_by_category_button_text)
@@ -973,13 +1257,12 @@ class SermonTranscriberApp(QMainWindow):
 
         # กลุ่มเฟรมที่ 4: เริ่ม ... วิ | จบ ... วิ
         f4, f4_lay = self._make_group_frame()
-        lbl_pad_s = QLabel("เริ่ม:")
-        lbl_pad_s.setStyleSheet("color: #1E3A5F; font-size: 13px; font-weight: bold;")
-        f4_lay.addWidget(lbl_pad_s)
+        self.lbl_pad_s = QLabel("เริ่ม:")
+        f4_lay.addWidget(self.lbl_pad_s)
 
         self.txt_step_start = QLineEdit("1")
         self.txt_step_start.setObjectName("StepInput")
-        self.txt_step_start.setFixedWidth(40)
+        self.txt_step_start.setFixedWidth(38)
         self.txt_step_start.setAlignment(Qt.AlignmentFlag.AlignCenter)
         f4_lay.addWidget(self.txt_step_start)
 
@@ -998,17 +1281,16 @@ class SermonTranscriberApp(QMainWindow):
         s_btn_col.addWidget(btn_s_minus)
         f4_lay.addLayout(s_btn_col)
 
-        lbl_unit_s = QLabel("วิ")
-        lbl_unit_s.setStyleSheet("color: #0F172A; font-size: 13px;")
-        f4_lay.addWidget(lbl_unit_s)
+        self.lbl_unit_s = QLabel("วิ")
+        f4_lay.addWidget(self.lbl_unit_s)
 
-        lbl_pad_e = QLabel("จบ:")
-        lbl_pad_e.setStyleSheet("color: #1E3A5F; font-size: 13px; font-weight: bold;")
-        f4_lay.addWidget(lbl_pad_e)
+        f4_lay.addSpacing(4)
+        self.lbl_pad_e = QLabel("จบ:")
+        f4_lay.addWidget(self.lbl_pad_e)
 
         self.txt_step_end = QLineEdit("1")
         self.txt_step_end.setObjectName("StepInput")
-        self.txt_step_end.setFixedWidth(40)
+        self.txt_step_end.setFixedWidth(38)
         self.txt_step_end.setAlignment(Qt.AlignmentFlag.AlignCenter)
         f4_lay.addWidget(self.txt_step_end)
 
@@ -1027,9 +1309,8 @@ class SermonTranscriberApp(QMainWindow):
         e_btn_col.addWidget(btn_e_minus)
         f4_lay.addLayout(e_btn_col)
 
-        lbl_unit_e = QLabel("วิ")
-        lbl_unit_e.setStyleSheet("color: #0F172A; font-size: 13px;")
-        f4_lay.addWidget(lbl_unit_e)
+        self.lbl_unit_e = QLabel("วิ")
+        f4_lay.addWidget(self.lbl_unit_e)
 
         top_tool_1.addWidget(f4)
         top_tool_1.addStretch()
@@ -1054,8 +1335,10 @@ class SermonTranscriberApp(QMainWindow):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(40)
         self.table.cellClicked.connect(self.on_table_cell_clicked)
         self.table.cellDoubleClicked.connect(self.on_table_double_clicked)
         self.table.itemChanged.connect(self.on_item_changed)
@@ -1068,12 +1351,12 @@ class SermonTranscriberApp(QMainWindow):
         right_scroll = QScrollArea()
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        right_scroll.setMinimumWidth(410)
-        right_scroll.setMaximumWidth(510)
+        right_scroll.setMinimumWidth(425)
+        right_scroll.setMaximumWidth(500)
 
         right_container = QWidget()
         right_layout = QVBoxLayout(right_container)
-        right_layout.setContentsMargins(4, 0, 2, 0)
+        right_layout.setContentsMargins(4, 0, 4, 0)
         right_layout.setSpacing(8)
 
         grp_source = QGroupBox("1. แหล่งข้อมูล (ไฟล์เสียงในเครื่อง & GPU)")
@@ -1120,7 +1403,6 @@ class SermonTranscriberApp(QMainWindow):
 
         self.lbl_file_info = QLabel("ยังไม่ได้เลือกไฟล์เสียง (.mp3 / .m4a / .wav)")
         self.lbl_file_info.setWordWrap(True)
-        self.lbl_file_info.setStyleSheet("color: #334155; font-weight: normal; padding: 2px 0;")
         g1_layout.addWidget(self.lbl_file_info)
 
         self.progress_bar = QProgressBar()
@@ -1130,7 +1412,6 @@ class SermonTranscriberApp(QMainWindow):
 
         self.lbl_progress_status = QLabel("พร้อมใช้งาน")
         self.lbl_progress_status.setWordWrap(True)
-        self.lbl_progress_status.setStyleSheet("color: #475569; font-weight: normal; font-size: 12px;")
         g1_layout.addWidget(self.lbl_progress_status)
 
         right_layout.addWidget(grp_source)
@@ -1140,7 +1421,6 @@ class SermonTranscriberApp(QMainWindow):
 
         self.lbl_player_now = QLabel("สถานะ: ยังไม่ได้เล่น (ติ๊กเลือกท่อนแล้วกดฟังต่อกันได้เลย)")
         self.lbl_player_now.setWordWrap(True)
-        self.lbl_player_now.setStyleSheet("color: #1E3A5F; font-weight: bold; font-size: 12px;")
         g2_layout.addWidget(self.lbl_player_now)
 
         slider_row = QHBoxLayout()
@@ -1251,7 +1531,7 @@ class SermonTranscriberApp(QMainWindow):
         exp_btn_row.addWidget(self.btn_stop_export, 1)
         g3_layout.addLayout(exp_btn_row)
 
-        self.btn_export_text = QPushButton("📄 Export บทถอดความ (HTML สี / Excel CSV / TXT / SRT)")
+        self.btn_export_text = QPushButton("📄 Export บทถอดความ (HTML สี / CSV / TXT / SRT)")
         self.btn_export_text.setEnabled(False)
         self.btn_export_text.clicked.connect(self.export_transcript)
         g3_layout.addWidget(self.btn_export_text)
@@ -1264,6 +1544,7 @@ class SermonTranscriberApp(QMainWindow):
 
         splitter.setStretchFactor(0, 7)
         splitter.setStretchFactor(1, 3)
+        splitter.setSizes([960, 440])
         main_vbox.addWidget(splitter, 1)
 
         bottom_frame = QFrame()
@@ -1272,14 +1553,11 @@ class SermonTranscriberApp(QMainWindow):
         bottom_layout.setContentsMargins(8, 5, 8, 5)
 
         self.lbl_bottom_summary = QLabel("เลือกแล้ว: 0 / 0 ท่อน (00:00:00)")
-        self.lbl_bottom_summary.setStyleSheet("font-weight: bold; color: #0F172A; font-size: 13px;")
-
-        lbl_tip = QLabel("💡 Shift/Ctrl เลือกหลายท่อน | Spacebar ติ๊กเลือก/ยกเลิก | ดับเบิลคลิกหรือคลิกขวาเพื่อติ๊กเพิ่ม | F2 แก้เวลา/ข้อความ")
-        lbl_tip.setStyleSheet("color: #64748B; font-size: 12px;")
+        self.lbl_tip = QLabel("💡 Shift/Ctrl เลือกหลายท่อน | Spacebar ติ๊กเลือก/ยกเลิก | ดับเบิลคลิกหรือคลิกขวาเพื่อติ๊กเพิ่ม | F2 แก้เวลา/ข้อความ")
 
         bottom_layout.addWidget(self.lbl_bottom_summary)
         bottom_layout.addStretch()
-        bottom_layout.addWidget(lbl_tip)
+        bottom_layout.addWidget(self.lbl_tip)
         main_vbox.addWidget(bottom_frame)
 
     def update_check_by_category_button_text(self):
@@ -1436,11 +1714,11 @@ class SermonTranscriberApp(QMainWindow):
         self.table.setColumnWidth(self.COL_CAT, cat_w)
 
     def apply_font_size(self):
-        font = QFont("Tahoma", self.font_size)
+        font = QFont(self.active_body_font, self.font_size)
         self.table.setFont(font)
         self.adjust_time_columns_width()
         self.table.resizeRowsToContents()
-        self.lbl_font.setText(f"ฟอนต์: ({self.font_size} pt)")
+        self.lbl_font.setText(f"({self.font_size} pt)")
 
     def increase_font(self):
         if self.font_size < 34:
@@ -1704,12 +1982,15 @@ class SermonTranscriberApp(QMainWindow):
         self.update_bottom_status()
 
     def apply_row_color(self, row, hex_color):
-        bg_brush = QBrush(QColor(hex_color)) if hex_color else QBrush(QColor("#FFFFFF"))
-        fg_brush = QBrush(get_contrast_text_color(hex_color))
+        is_dark = THEMES.get(self.current_theme_key, {}).get("is_dark", False)
+        fg_brush = QBrush(get_contrast_text_color(hex_color, is_dark_theme=is_dark))
         for col in range(self.table.columnCount()):
             cell = self.table.item(row, col)
             if cell:
-                cell.setBackground(bg_brush)
+                if hex_color:
+                    cell.setBackground(QBrush(QColor(hex_color)))
+                else:
+                    cell.setData(Qt.ItemDataRole.BackgroundRole, None)
                 cell.setForeground(fg_brush)
 
     def filter_table_by_search(self, query):
@@ -2270,6 +2551,7 @@ class SermonTranscriberApp(QMainWindow):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    load_bundled_fonts()
     app.setFont(QFont("Tahoma", 10))
     window = SermonTranscriberApp()
     window.show()
