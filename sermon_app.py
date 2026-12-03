@@ -671,6 +671,11 @@ class SermonTranscriberApp(QMainWindow):
                 left: 10px;
                 padding: 0 5px;
             }
+            QFrame#ToolGroupFrame {
+                background-color: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-radius: 6px;
+            }
             QPushButton {
                 background-color: #FFFFFF;
                 border: 1px solid #CBD5E1;
@@ -853,6 +858,14 @@ class SermonTranscriberApp(QMainWindow):
             }
         """)
 
+    def _make_group_frame(self):
+        frame = QFrame()
+        frame.setObjectName("ToolGroupFrame")
+        lay = QHBoxLayout(frame)
+        lay.setContentsMargins(6, 3, 6, 3)
+        lay.setSpacing(4)
+        return frame, lay
+
     def init_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
@@ -899,107 +912,126 @@ class SermonTranscriberApp(QMainWindow):
 
         top_tool_1 = QHBoxLayout()
         top_tool_1.setSpacing(5)
+
+        # กลุ่มเฟรมที่ 1: ทั้งหมด | ยกเลิก | สลับ | รวม...ประโยค
+        f1, f1_lay = self._make_group_frame()
         btn_all = QPushButton("[✓] ทั้งหมด")
         btn_all.clicked.connect(lambda: self.set_all_checks(True))
         btn_none = QPushButton("[ ] ยกเลิก")
         btn_none.clicked.connect(lambda: self.set_all_checks(False))
-        btn_invert = QPushButton("[⇄] สลับเลือก")
+        btn_invert = QPushButton("[⇄] สลับ")
         btn_invert.clicked.connect(self.invert_checks)
 
-        btn_merge_rows = QPushButton("รวมท่อนที่ติ๊ก (Merge)")
-        btn_merge_rows.setObjectName("PrimaryBtn")
-        btn_merge_rows.clicked.connect(self.merge_checked_rows)
+        self.btn_merge_rows = QPushButton("รวม0ประโยค")
+        self.btn_merge_rows.clicked.connect(self.merge_checked_rows)
 
-        self.btn_add_segment = QPushButton("+ เพิ่มท่อนเนื้อเรื่อง")
+        f1_lay.addWidget(btn_all)
+        f1_lay.addWidget(btn_none)
+        f1_lay.addWidget(btn_invert)
+        f1_lay.addWidget(self.btn_merge_rows)
+        top_tool_1.addWidget(f1)
+
+        # กลุ่มเฟรมที่ 2: + ท่อนเนื้อเรื่อง -
+        f2, f2_lay = self._make_group_frame()
+        self.btn_add_segment = QPushButton("+")
+        self.btn_add_segment.setFixedWidth(28)
         self.btn_add_segment.setToolTip("เพิ่มท่อนเนื้อเรื่องใหม่ด้วยตัวเอง")
         self.btn_add_segment.clicked.connect(self.add_custom_segment)
 
-        self.btn_del_segment = QPushButton("- ลบท่อนเนื้อเรื่อง")
+        lbl_seg_unit = QLabel("ท่อนเนื้อเรื่อง")
+        lbl_seg_unit.setStyleSheet("color: #1E3A5F; font-size: 13px; font-weight: bold;")
+
+        self.btn_del_segment = QPushButton("-")
+        self.btn_del_segment.setFixedWidth(28)
         self.btn_del_segment.setToolTip("ลบท่อนเนื้อเรื่องที่ไฮไลต์เลือกอยู่")
         self.btn_del_segment.clicked.connect(self.delete_selected_segments)
 
-        top_tool_1.addWidget(btn_all)
-        top_tool_1.addWidget(btn_none)
-        top_tool_1.addWidget(btn_invert)
-        top_tool_1.addWidget(btn_merge_rows)
-        top_tool_1.addWidget(self.btn_add_segment)
-        top_tool_1.addWidget(self.btn_del_segment)
+        f2_lay.addWidget(self.btn_add_segment)
+        f2_lay.addWidget(lbl_seg_unit)
+        f2_lay.addWidget(self.btn_del_segment)
+        top_tool_1.addWidget(f2)
 
-        top_tool_1.addSpacing(6)
-        top_tool_1.addWidget(QLabel("ชนิด:"))
+        # กลุ่มเฟรมที่ 3: เลือกเฉพาะ ... | ชนิด (Combo) | ชนิด/สี
+        f3, f3_lay = self._make_group_frame()
+        self.btn_check_cat = QPushButton("เลือกเฉพาะ เนื้อเรื่อง")
+        self.btn_check_cat.clicked.connect(self.check_rows_by_category)
+
         self.combo_batch_cat = QComboBox()
         self.combo_batch_cat.setMinimumWidth(110)
         self.combo_batch_cat.setToolTip("ไฮไลต์แถวที่ต้องการแล้วเลือกชนิดที่นี่เพื่อเปลี่ยนทันที")
         self.combo_batch_cat.activated.connect(self.on_combo_category_activated)
+        self.combo_batch_cat.currentIndexChanged.connect(self.update_check_by_category_button_text)
+
         self.btn_manage_cat = QPushButton("🎨 ชนิด/สี")
+        self.btn_manage_cat.setToolTip("จัดการเพิ่ม/แก้ไขชื่อและสีของชนิดเนื้อเรื่อง")
         self.btn_manage_cat.clicked.connect(self.open_category_manager)
 
-        btn_check_cat = QPushButton("ติ๊กเฉพาะชนิดนี้")
-        btn_check_cat.clicked.connect(self.check_rows_by_category)
+        f3_lay.addWidget(self.btn_check_cat)
+        f3_lay.addWidget(self.combo_batch_cat)
+        f3_lay.addWidget(self.btn_manage_cat)
+        top_tool_1.addWidget(f3)
 
-        top_tool_1.addWidget(self.combo_batch_cat)
-        top_tool_1.addWidget(self.btn_manage_cat)
-        top_tool_1.addWidget(btn_check_cat)
-
-        top_tool_1.addSpacing(6)
+        # กลุ่มเฟรมที่ 4: เริ่ม ... วิ | จบ ... วิ
+        f4, f4_lay = self._make_group_frame()
         lbl_pad_s = QLabel("เริ่ม:")
-        lbl_pad_s.setStyleSheet("color: #1E3A5F; font-size: 14px; font-weight: bold;")
-        top_tool_1.addWidget(lbl_pad_s)
+        lbl_pad_s.setStyleSheet("color: #1E3A5F; font-size: 13px; font-weight: bold;")
+        f4_lay.addWidget(lbl_pad_s)
 
         self.txt_step_start = QLineEdit("1")
         self.txt_step_start.setObjectName("StepInput")
-        self.txt_step_start.setFixedWidth(44)
+        self.txt_step_start.setFixedWidth(40)
         self.txt_step_start.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        top_tool_1.addWidget(self.txt_step_start)
+        f4_lay.addWidget(self.txt_step_start)
 
         s_btn_col = QVBoxLayout()
         s_btn_col.setSpacing(1)
         s_btn_col.setContentsMargins(0, 0, 0, 0)
         btn_s_plus = QPushButton("+")
         btn_s_plus.setObjectName("StepMiniBtn")
-        btn_s_plus.setFixedSize(22, 14)
+        btn_s_plus.setFixedSize(20, 14)
         btn_s_plus.clicked.connect(lambda: self.adjust_selected_time("start", 1))
         btn_s_minus = QPushButton("-")
         btn_s_minus.setObjectName("StepMiniBtn")
-        btn_s_minus.setFixedSize(22, 14)
+        btn_s_minus.setFixedSize(20, 14)
         btn_s_minus.clicked.connect(lambda: self.adjust_selected_time("start", -1))
         s_btn_col.addWidget(btn_s_plus)
         s_btn_col.addWidget(btn_s_minus)
-        top_tool_1.addLayout(s_btn_col)
+        f4_lay.addLayout(s_btn_col)
 
         lbl_unit_s = QLabel("วิ")
-        lbl_unit_s.setStyleSheet("color: #0F172A; font-size: 14px;")
-        top_tool_1.addWidget(lbl_unit_s)
+        lbl_unit_s.setStyleSheet("color: #0F172A; font-size: 13px;")
+        f4_lay.addWidget(lbl_unit_s)
 
         lbl_pad_e = QLabel("จบ:")
-        lbl_pad_e.setStyleSheet("color: #1E3A5F; font-size: 14px; font-weight: bold;")
-        top_tool_1.addWidget(lbl_pad_e)
+        lbl_pad_e.setStyleSheet("color: #1E3A5F; font-size: 13px; font-weight: bold;")
+        f4_lay.addWidget(lbl_pad_e)
 
         self.txt_step_end = QLineEdit("1")
         self.txt_step_end.setObjectName("StepInput")
-        self.txt_step_end.setFixedWidth(44)
+        self.txt_step_end.setFixedWidth(40)
         self.txt_step_end.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        top_tool_1.addWidget(self.txt_step_end)
+        f4_lay.addWidget(self.txt_step_end)
 
         e_btn_col = QVBoxLayout()
         e_btn_col.setSpacing(1)
         e_btn_col.setContentsMargins(0, 0, 0, 0)
         btn_e_plus = QPushButton("+")
         btn_e_plus.setObjectName("StepMiniBtn")
-        btn_e_plus.setFixedSize(22, 14)
+        btn_e_plus.setFixedSize(20, 14)
         btn_e_plus.clicked.connect(lambda: self.adjust_selected_time("end", 1))
         btn_e_minus = QPushButton("-")
         btn_e_minus.setObjectName("StepMiniBtn")
-        btn_e_minus.setFixedSize(22, 14)
+        btn_e_minus.setFixedSize(20, 14)
         btn_e_minus.clicked.connect(lambda: self.adjust_selected_time("end", -1))
         e_btn_col.addWidget(btn_e_plus)
         e_btn_col.addWidget(btn_e_minus)
-        top_tool_1.addLayout(e_btn_col)
+        f4_lay.addLayout(e_btn_col)
 
         lbl_unit_e = QLabel("วิ")
-        lbl_unit_e.setStyleSheet("color: #0F172A; font-size: 14px;")
-        top_tool_1.addWidget(lbl_unit_e)
+        lbl_unit_e.setStyleSheet("color: #0F172A; font-size: 13px;")
+        f4_lay.addWidget(lbl_unit_e)
 
+        top_tool_1.addWidget(f4)
         top_tool_1.addStretch()
         left_layout.addLayout(top_tool_1)
 
@@ -1250,6 +1282,11 @@ class SermonTranscriberApp(QMainWindow):
         bottom_layout.addWidget(lbl_tip)
         main_vbox.addWidget(bottom_frame)
 
+    def update_check_by_category_button_text(self):
+        if hasattr(self, "btn_check_cat") and hasattr(self, "combo_batch_cat"):
+            cat_name = self.combo_batch_cat.currentText().strip() or "ชนิดนี้"
+            self.btn_check_cat.setText(f"เลือกเฉพาะ {cat_name}")
+
     def apply_category_to_rows(self, rows, cat_id, update_check=None):
         if not rows or not cat_id:
             return
@@ -1370,6 +1407,7 @@ class SermonTranscriberApp(QMainWindow):
             idx = self.combo_batch_cat.findData(current_data)
             if idx >= 0:
                 self.combo_batch_cat.setCurrentIndex(idx)
+        self.update_check_by_category_button_text()
 
     def open_category_manager(self):
         dlg = CategoryManagerDialog(self.categories, self)
@@ -1704,6 +1742,8 @@ class SermonTranscriberApp(QMainWindow):
         self.lbl_bottom_summary.setText(
             f"เลือกแล้ว: {checked_count} / {total_rows} ท่อน ({format_hms(checked_duration)})"
         )
+        if hasattr(self, "btn_merge_rows"):
+            self.btn_merge_rows.setText(f"รวม{checked_count}ประโยค")
 
     def set_all_checks(self, checked):
         rows = [r for r in range(len(self.transcript_data)) if not self.table.isRowHidden(r)]
