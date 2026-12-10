@@ -2,6 +2,7 @@ import csv
 import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -570,6 +571,70 @@ def format_srt_time(seconds):
     if ms >= 1000:
         ms = 999
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+SRT_TIME_RANGE_RE = re.compile(
+    r"(\d{1,2}:\d{2}:\d{2}(?:[,.]\d{1,3})?|\d{1,2}:\d{2}(?:[,.]\d{1,3})?)\s*-->\s*"
+    r"(\d{1,2}:\d{2}:\d{2}(?:[,.]\d{1,3})?|\d{1,2}:\d{2}(?:[,.]\d{1,3})?)"
+)
+
+
+def _read_text_with_fallback(file_path):
+    for enc in ("utf-8-sig", "utf-8", "cp874"):
+        try:
+            with open(file_path, "r", encoding=enc) as f:
+                return f.read()
+        except UnicodeDecodeError:
+            continue
+    with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def parse_srt_file(file_path, default_cat_id):
+    """Parse an .srt subtitle file into transcript segment dicts."""
+    content = _read_text_with_fallback(file_path)
+    normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [ln.strip() for ln in normalized.split("\n")]
+
+    cues = []
+    current_match = None
+    current_lines = []
+
+    def _flush_cue():
+        if current_match is None:
+            return
+        start = parse_time_str(current_match.group(1).replace(",", "."))
+        end = parse_time_str(current_match.group(2).replace(",", "."))
+        if start is None or end is None:
+            return
+        if end < start:
+            end = start
+        text = " ".join(ln for ln in current_lines if ln).strip()
+        if not text:
+            return
+        cues.append({
+            "start": round(start, 2),
+            "end": round(end, 2),
+            "text": text,
+            "cat_id": default_cat_id,
+            "checked": False,
+        })
+
+    for line in lines:
+        m = SRT_TIME_RANGE_RE.search(line)
+        if m:
+            while current_lines and not current_lines[-1]:
+                current_lines.pop()
+            if current_lines and current_lines[-1].isdigit():
+                current_lines.pop()
+            _flush_cue()
+            current_match = m
+            current_lines = []
+        elif current_match is not None:
+            current_lines.append(line)
+
+    _flush_cue()
+    return cues
 
 
 def get_contrast_text_color(hex_color, is_dark_theme=False):
@@ -1312,6 +1377,13 @@ class SermonTranscriberApp(QMainWindow):
         self.lbl_unit_e = QLabel("วิ")
         f4_lay.addWidget(self.lbl_unit_e)
 
+        self.btn_extend_to_next = QPushButton("⏭ จบชนท่อนถัดไป")
+        self.btn_extend_to_next.setToolTip(
+            "ขยายเวลา [จบ] ให้ยาวไปจนถึงเวลา [เริ่ม] ของท่อนถัดไป เพื่อไม่ให้ท้ายประโยคขาด"
+        )
+        self.btn_extend_to_next.clicked.connect(self.extend_end_to_next_segment)
+        f4_lay.addWidget(self.btn_extend_to_next)
+
         top_tool_1.addWidget(f4)
         top_tool_1.addStretch()
         left_layout.addLayout(top_tool_1)
@@ -1390,7 +1462,7 @@ class SermonTranscriberApp(QMainWindow):
         g1_layout.addWidget(self.btn_glossary)
 
         proj_row = QHBoxLayout()
-        self.btn_import_proj = QPushButton("📂 Import ที่เคยถอดไว้")
+        self.btn_import_proj = QPushButton("📂 Import โปรเจกต์ / .srt")
         self.btn_import_proj.clicked.connect(self.import_project)
 
         self.btn_save_proj = QPushButton("💾 บันทึกโปรเจกต์")
@@ -1754,6 +1826,7 @@ class SermonTranscriberApp(QMainWindow):
             self.set_player_controls_enabled(True)
 
             auto_proj = os.path.splitext(file_path)[0] + ".sermon.json"
+            auto_srt = os.path.splitext(file_path)[0] + ".srt"
             if os.path.exists(auto_proj):
                 reply = QMessageBox.question(
                     self,
@@ -1763,6 +1836,15 @@ class SermonTranscriberApp(QMainWindow):
                 )
                 if reply == QMessageBox.StandardButton.Yes:
                     self.load_project_from_file(auto_proj)
+            elif os.path.exists(auto_srt):
+                reply = QMessageBox.question(
+                    self,
+                    "พบไฟล์ซับไตเติล (.srt) ที่ถอดไว้แล้ว",
+                    f"พบไฟล์ซับไตเติลสำหรับเสียงนี้:\n{os.path.basename(auto_srt)}\n\nต้องการโหลดเข้ามาเลยโดยไม่ต้องถอดเสียงใหม่ไหมครับ?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    self.load_srt_from_file(auto_srt)
 
     def start_transcription(self):
         if not self.audio_path:
@@ -1867,10 +1949,92 @@ class SermonTranscriberApp(QMainWindow):
 
     def import_project(self):
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "เลือกไฟล์โปรเจกต์ที่เคยถอดความไว้แล้ว", "", "Sermon Project (*.sermon.json *.json)"
+            self,
+            "เลือกไฟล์โปรเจกต์หรือซับไตเติลที่เคยถอดความไว้แล้ว",
+            "",
+            "ไฟล์ที่ถอดความไว้ (*.sermon.json *.json *.srt);;Sermon Project (*.sermon.json *.json);;Subtitle (*.srt)"
         )
-        if file_path:
+        if not file_path:
+            return
+        if os.path.splitext(file_path)[1].lower() == ".srt":
+            self.load_srt_from_file(file_path)
+        else:
             self.load_project_from_file(file_path)
+
+    def _prompt_for_audio_if_missing(self, title, message):
+        if self.audio_path and os.path.exists(self.audio_path):
+            return
+        reply = QMessageBox.question(
+            self,
+            title,
+            message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            new_audio, _ = QFileDialog.getOpenFileName(
+                self, "เลือกไฟล์เสียงต้นฉบับ", "", "Audio Files (*.mp3 *.m4a *.wav)"
+            )
+            if new_audio:
+                self.audio_path = new_audio
+                self.player.setSource(QUrl.fromLocalFile(new_audio))
+
+    def _finalize_loaded_transcript(self, status_text, display_duration=None):
+        dur = self.audio_duration if display_duration is None else display_duration
+        fname = os.path.basename(self.audio_path) if self.audio_path else "(ยังไม่ได้เชื่อมต่อไฟล์เสียง)"
+        self.lbl_file_info.setText(
+            f"ไฟล์: {fname}\nความยาวรวม: {format_hms(dur)} | ทั้งหมด {len(self.transcript_data)} ท่อน"
+        )
+        self.rebuild_table_from_data()
+        self.progress_bar.setValue(100)
+        self.lbl_progress_status.setText(status_text)
+
+        has_audio = bool(self.audio_path and os.path.exists(self.audio_path))
+        self.btn_transcribe.setEnabled(has_audio)
+        self.set_player_controls_enabled(has_audio)
+        self.btn_export_audio.setEnabled(has_audio and len(self.transcript_data) > 0)
+        self.btn_export_text.setEnabled(len(self.transcript_data) > 0)
+        self.btn_save_proj.setEnabled(len(self.transcript_data) > 0)
+
+    def load_srt_from_file(self, file_path):
+        try:
+            self.stop_player()
+            default_cat_id = self.categories[0]["id"]
+            loaded_data = parse_srt_file(file_path, default_cat_id)
+            if not loaded_data:
+                raise ValueError("ไม่พบข้อความซับไตเติลที่ถูกต้องในไฟล์ .srt นี้")
+
+            self.transcript_data = loaded_data
+
+            if self.audio_path and os.path.exists(self.audio_path):
+                if self.player.duration() > 0:
+                    self.audio_duration = self.player.duration() / 1000.0
+            else:
+                self.audio_duration = 0.0
+                stem = os.path.splitext(file_path)[0]
+                matched_audio = next(
+                    (stem + ext for ext in (".mp3", ".m4a", ".wav") if os.path.exists(stem + ext)),
+                    None
+                )
+                if matched_audio:
+                    self.audio_path = matched_audio
+                    self.player.setSource(QUrl.fromLocalFile(matched_audio))
+                else:
+                    self._prompt_for_audio_if_missing(
+                        "ยังไม่ได้เชื่อมต่อไฟล์เสียงต้นฉบับ",
+                        "ต้องการเลือกไฟล์เสียงต้นฉบับของซับไตเติลนี้ตอนนี้เลยไหมครับ? (เพื่อให้กดฟังและตัดเสียงได้)"
+                    )
+
+            display_dur = (
+                self.audio_duration
+                if self.audio_duration > 0
+                else max((item["end"] for item in loaded_data), default=0.0)
+            )
+            self._finalize_loaded_transcript(
+                f"โหลดไฟล์ซับไตเติลสำเร็จ: {os.path.basename(file_path)} ({len(loaded_data)} ท่อน)",
+                display_duration=display_dur,
+            )
+        except Exception as e:
+            QMessageBox.critical(self, "Import .srt ไม่สำเร็จ", f"ไม่สามารถเปิดไฟล์ .srt ได้:\n{e}")
 
     def load_project_from_file(self, file_path):
         try:
@@ -1903,35 +2067,12 @@ class SermonTranscriberApp(QMainWindow):
                 self.audio_path = saved_audio
                 self.player.setSource(QUrl.fromLocalFile(saved_audio))
             else:
-                if not self.audio_path or not os.path.exists(self.audio_path):
-                    reply = QMessageBox.question(
-                        self,
-                        "ไม่พบไฟล์เสียงต้นฉบับในตำแหน่งเดิม",
-                        "ต้องการเลือกไฟล์เสียงต้นฉบับของโปรเจกต์นี้ตอนนี้เลยไหมครับ? (เพื่อให้กดฟังและตัดเสียงได้)",
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-                    )
-                    if reply == QMessageBox.StandardButton.Yes:
-                        new_audio, _ = QFileDialog.getOpenFileName(
-                            self, "เลือกไฟล์เสียงต้นฉบับ", "", "Audio Files (*.mp3 *.m4a *.wav)"
-                        )
-                        if new_audio:
-                            self.audio_path = new_audio
-                            self.player.setSource(QUrl.fromLocalFile(new_audio))
+                self._prompt_for_audio_if_missing(
+                    "ไม่พบไฟล์เสียงต้นฉบับในตำแหน่งเดิม",
+                    "ต้องการเลือกไฟล์เสียงต้นฉบับของโปรเจกต์นี้ตอนนี้เลยไหมครับ? (เพื่อให้กดฟังและตัดเสียงได้)"
+                )
 
-            fname = os.path.basename(self.audio_path) if self.audio_path else "(ยังไม่ได้เชื่อมต่อไฟล์เสียง)"
-            self.lbl_file_info.setText(
-                f"ไฟล์: {fname}\nความยาวรวม: {format_hms(self.audio_duration)} | ทั้งหมด {len(self.transcript_data)} ท่อน"
-            )
-            self.rebuild_table_from_data()
-            self.progress_bar.setValue(100)
-            self.lbl_progress_status.setText(f"โหลดโปรเจกต์สำเร็จ: {os.path.basename(file_path)}")
-
-            has_audio = bool(self.audio_path and os.path.exists(self.audio_path))
-            self.btn_transcribe.setEnabled(has_audio)
-            self.set_player_controls_enabled(has_audio)
-            self.btn_export_audio.setEnabled(has_audio and len(self.transcript_data) > 0)
-            self.btn_export_text.setEnabled(len(self.transcript_data) > 0)
-            self.btn_save_proj.setEnabled(len(self.transcript_data) > 0)
+            self._finalize_loaded_transcript(f"โหลดโปรเจกต์สำเร็จ: {os.path.basename(file_path)}")
         except Exception as e:
             QMessageBox.critical(self, "Import ไม่สำเร็จ", f"ไม่สามารถเปิดไฟล์โปรเจกต์ได้:\n{e}")
 
@@ -2190,6 +2331,75 @@ class SermonTranscriberApp(QMainWindow):
         step_disp = int(step) if step.is_integer() else step
         self.lbl_progress_status.setText(
             f"{action_word}เวลา [{field_label}] {step_disp} วิ ให้ท่อนที่เลือก ({len(target_rows)} ท่อน) แล้ว"
+        )
+
+    def extend_end_to_next_segment(self):
+        total = len(self.transcript_data)
+        if total < 2:
+            QMessageBox.information(
+                self, "ต่อเวลาท่อนถัดไป", "ต้องมีอย่างน้อย 2 ท่อนจึงจะต่อเวลา [จบ] ไปถึงท่อนถัดไปได้ครับ"
+            )
+            return
+
+        selected_rows = sorted(set(
+            idx.row() for idx in self.table.selectedIndexes()
+            if 0 <= idx.row() < total
+        ))
+
+        if len(selected_rows) >= 2:
+            target_rows = selected_rows
+        elif len(selected_rows) == 1:
+            row_idx = selected_rows[0]
+            msg = QMessageBox(self)
+            msg.setWindowTitle("ต่อเวลา [จบ] ถึงท่อนถัดไป")
+            msg.setText(
+                f"ต้องการขยายเวลา [จบ] ไปถึงเวลา [เริ่ม] ของท่อนถัดไป\n"
+                f"เฉพาะท่อนที่ #{row_idx + 1} หรือทำให้ทุกท่อนทั้งหมดครับ?"
+            )
+            btn_one = msg.addButton("เฉพาะท่อนนี้", QMessageBox.ButtonRole.AcceptRole)
+            btn_all = msg.addButton("ทุกท่อนทั้งหมด", QMessageBox.ButtonRole.YesRole)
+            btn_cancel = msg.addButton("ยกเลิก", QMessageBox.ButtonRole.RejectRole)
+            msg.exec()
+            clicked = msg.clickedButton()
+            if clicked == btn_cancel or clicked is None:
+                return
+            target_rows = [row_idx] if clicked == btn_one else list(range(total - 1))
+        else:
+            target_rows = list(range(total - 1))
+
+        updated_count = 0
+        self._is_updating_table = True
+        for r in target_rows:
+            if r >= total - 1:
+                continue
+            item = self.transcript_data[r]
+            item_start = float(item["start"])
+            next_start = round(float(self.transcript_data[r + 1]["start"]), 2)
+            cur_end = round(float(item["end"]), 2)
+
+            target_end = round(next_start - 0.1, 2)
+            if self.audio_duration > 0:
+                target_end = min(target_end, round(self.audio_duration, 2))
+            if target_end < round(item_start + 0.05, 2):
+                continue
+
+            if cur_end >= target_end and abs(cur_end - next_start) >= 0.05:
+                continue
+            if cur_end == target_end:
+                continue
+
+            item["end"] = target_end
+            if self.table.item(r, self.COL_END):
+                self.table.item(r, self.COL_END).setText(format_hms(item["end"], show_decimal=True))
+            dur = max(0.0, float(item["end"]) - float(item["start"]))
+            if self.table.item(r, self.COL_DUR):
+                self.table.item(r, self.COL_DUR).setText(format_hms(dur, show_decimal=False))
+            updated_count += 1
+
+        self._is_updating_table = False
+        self.update_bottom_status()
+        self.lbl_progress_status.setText(
+            f"ต่อเวลา [จบ] ชนท่อนถัดไปเรียบร้อยแล้ว ({updated_count} ท่อน)"
         )
 
     def delete_selected_segments(self):
