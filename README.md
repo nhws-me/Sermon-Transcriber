@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **โปรเจกต์นี้ถูกย้ายและรวมเข้าไปใน [SoundSyncSub2Vdo](https://github.com/nhws-me/SoundSyncSub2Vdo) เรียบร้อยแล้ว**
+> Repository นี้ถูกจัดเก็บ (Archived) และจะไม่มีการพัฒนาต่อในที่นี่ กรุณาติดตามเวอร์ชันล่าสุดได้ที่: https://github.com/nhws-me/SoundSyncSub2Vdo
+>
+> **This repository has been archived and merged into [SoundSyncSub2Vdo](https://github.com/nhws-me/SoundSyncSub2Vdo).**
+> Development has moved there and this repo is no longer maintained. Please visit https://github.com/nhws-me/SoundSyncSub2Vdo for the latest updates.
+
 # Sermon Timestamp Transcriber & Cutter (GPU Edition)
 
 โปรแกรม Desktop App สำหรับถอดข้อความเสียงบทเทศน์ภาษาไทย (`.mp3`, `.m4a`, `.wav`) พร้อมระบุช่วงเวลา (Timestamp) แยกหมวดหมู่ไฮไลต์สี พรีวิวฟังเฉพาะท่อนที่เลือกต่อกัน และตัดรวมเป็นไฟล์เสียงใหม่ โดยประมวลผลผ่านการ์ดจอ NVIDIA (CUDA) แบบออฟไลน์
